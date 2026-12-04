@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case output
     case editor
     case colorPicker
+    case laserPointer
     case shortcuts
     case history
     case advanced
@@ -23,6 +24,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .output: key = "Output"
         case .editor: key = "Editor"
         case .colorPicker: key = "Color Picker"
+        case .laserPointer: key = "Laser Pointer"
         case .shortcuts: key = "Shortcuts"
         case .history: key = "History"
         case .advanced: key = "Advanced"
@@ -37,6 +39,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .output: return "square.and.arrow.down"
         case .editor: return "pencil.and.outline"
         case .colorPicker: return "eyedropper"
+        case .laserPointer: return "laser.burst"
         case .shortcuts: return "keyboard"
         case .history: return "clock.arrow.circlepath"
         case .advanced: return "wrench.and.screwdriver"
@@ -125,6 +128,8 @@ struct SettingsRootView: View {
             EditorSettingsView(store: environment.settingsStore, alerts: alerts)
         case .colorPicker:
             ColorPickerSettingsView(store: environment.settingsStore, alerts: alerts)
+        case .laserPointer:
+            LaserPointerSettingsView(store: environment.settingsStore, alerts: alerts)
         case .shortcuts:
             ShortcutsSettingsView(environment: environment, alerts: alerts)
         case .history:
@@ -2240,6 +2245,106 @@ private struct ColorPickerSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct LaserPointerSettingsView: View {
+    @ObservedObject var store: SettingsStore
+    @ObservedObject var alerts: SettingsAlertModel
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Default color") {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 10) {
+                            ForEach(LaserPointerColor.allCases, id: \.self) { color in
+                                colorButton(color)
+                            }
+                        }
+                        Text(verbatim: "\(selectedColor.title) · \(selectedColor.hex)")
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("settings.laserPointer.defaultColor")
+                Picker("Stroke thickness", selection: persistedBinding(
+                    store: store,
+                    keyPath: \AppSettings.laserPointer.thickness,
+                    alerts: alerts
+                )) {
+                    ForEach(LaserPointerThickness.allCases, id: \.self) { thickness in
+                        Text(thickness.title).tag(thickness)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.laserPointer.thickness")
+                Picker("Trail duration", selection: persistedBinding(
+                    store: store,
+                    keyPath: \AppSettings.laserPointer.trailDuration,
+                    alerts: alerts
+                )) {
+                    ForEach(LaserPointerTrailDuration.allCases, id: \.self) { duration in
+                        Text(duration.title).tag(duration)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.laserPointer.trailDuration")
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Click ripple", isOn: persistedBinding(
+                        store: store,
+                        keyPath: \AppSettings.laserPointer.showsClickRipple,
+                        alerts: alerts
+                    ))
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("settings.laserPointer.showsClickRipple")
+                    Text("Show a pulsing ring on click to highlight a target.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section("In-session shortcuts") {
+                Text("1–6 switch color · [ / ] or Option-Scroll adjust thickness · Hold Shift to keep strokes · Delete clears · Esc or right-click exits")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var selectedColor: LaserPointerColor {
+        store.settings.laserPointer.defaultColor
+    }
+
+    private func colorButton(_ color: LaserPointerColor) -> some View {
+        let isSelected = color == selectedColor
+        let components = color.rgb
+        let fill = Color(.sRGB, red: components.red, green: components.green, blue: components.blue)
+        return Button {
+            do { try store.update(\AppSettings.laserPointer.defaultColor, to: color) }
+            catch { alerts.present(error) }
+        } label: {
+            VStack(spacing: 3) {
+                Circle()
+                    .fill(fill)
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
+                    .padding(3)
+                    .overlay(
+                        Circle().strokeBorder(Color.accentColor, lineWidth: isSelected ? 2 : 0)
+                    )
+                Text(verbatim: "\(color.keyNumber)")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "\(color.keyNumber) \(color.title)"))
+        .accessibilityValue(Text(verbatim: color.hex))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("settings.laserPointer.color.\(color.rawValue)")
     }
 }
 

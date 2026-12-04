@@ -29,6 +29,7 @@
 		010000000000000000000014 /* PixelToolOverlayPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 020000000000000000000018 /* PixelToolOverlayPanel.swift */; };
 		010000000000000000000015 /* ColorPickerCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 020000000000000000000019 /* ColorPickerCoordinator.swift */; };
 		010000000000000000000016 /* ScreenRulerCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02000000000000000000001A /* ScreenRulerCoordinator.swift */; };
+		01000000000000000000002A /* LaserPointerCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02000000000000000000002E /* LaserPointerCoordinator.swift */; };
 		010000000000000000000017 /* HistorySessionRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02000000000000000000001B /* HistorySessionRecorder.swift */; };
 		010000000000000000000018 /* HistoryWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02000000000000000000001C /* HistoryWindowController.swift */; };
 		010000000000000000000019 /* UshotAppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02000000000000000000001D /* UshotAppUITests.swift */; };
@@ -93,6 +94,7 @@
 		020000000000000000000018 /* PixelToolOverlayPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelToolOverlayPanel.swift; sourceTree = "<group>"; };
 		020000000000000000000019 /* ColorPickerCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerCoordinator.swift; sourceTree = "<group>"; };
 		02000000000000000000001A /* ScreenRulerCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRulerCoordinator.swift; sourceTree = "<group>"; };
+		02000000000000000000002E /* LaserPointerCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaserPointerCoordinator.swift; sourceTree = "<group>"; };
 		02000000000000000000001B /* HistorySessionRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistorySessionRecorder.swift; sourceTree = "<group>"; };
 		02000000000000000000001C /* HistoryWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryWindowController.swift; sourceTree = "<group>"; };
 		02000000000000000000001D /* UshotAppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UshotAppUITests.swift; sourceTree = "<group>"; };
@@ -185,6 +187,7 @@
 				020000000000000000000018 /* PixelToolOverlayPanel.swift */,
 				020000000000000000000019 /* ColorPickerCoordinator.swift */,
 				02000000000000000000001A /* ScreenRulerCoordinator.swift */,
+				02000000000000000000002E /* LaserPointerCoordinator.swift */,
 				02000000000000000000001B /* HistorySessionRecorder.swift */,
 				02000000000000000000001C /* HistoryWindowController.swift */,
 			);
@@ -409,6 +412,7 @@
 				010000000000000000000014 /* PixelToolOverlayPanel.swift in Sources */,
 				010000000000000000000015 /* ColorPickerCoordinator.swift in Sources */,
 				010000000000000000000016 /* ScreenRulerCoordinator.swift in Sources */,
+				01000000000000000000002A /* LaserPointerCoordinator.swift in Sources */,
 				010000000000000000000017 /* HistorySessionRecorder.swift in Sources */,
 				010000000000000000000018 /* HistoryWindowController.swift in Sources */,
 			);

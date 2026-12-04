@@ -540,6 +540,10 @@ public enum AnnotationTextLayout {
         let typesetter = CTTypesetterCreateWithAttributedString(attributed)
         let storage = NSTextStorage(attributedString: attributed)
         let layoutManager = NSLayoutManager()
+        // `advance` already includes `font.leading`; match the live inline
+        // editor (`AnnotationInlineTextLayoutManager`) so TextKit never adds
+        // it a second time below a fragment.
+        layoutManager.usesFontLeading = false
         let textContainer = NSTextContainer(size: CGSize(
             width: wrapWidth,
             height: .greatestFiniteMagnitude
@@ -2079,7 +2083,7 @@ public enum AnnotationTextLayout {
         )
     }
 
-    private static func nsTextAlignment(
+    static func nsTextAlignment(
         _ alignment: AnnotationTextAlignment
     ) -> NSTextAlignment {
         switch alignment {

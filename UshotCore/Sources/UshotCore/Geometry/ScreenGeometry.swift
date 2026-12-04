@@ -167,6 +167,17 @@ public struct CoordinateTransformer: Sendable {
         )
     }
 
+    /// Converts a Quartz global point (`CGEvent.location`: origin at the
+    /// primary display's top-left, y down) to AppKit global coordinates
+    /// (origin at the primary display's bottom-left, y up).
+    public func appKitPoint(fromQuartzPoint point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x, y: primaryDisplayHeight - point.y)
+    }
+
+    public func quartzPoint(fromAppKitPoint point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x, y: primaryDisplayHeight - point.y)
+    }
+
     public func screenCaptureRect(fromAppKitRect rect: CGRect) -> CGRect {
         CGRect(
             x: rect.minX,

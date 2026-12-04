@@ -59,10 +59,10 @@ struct ShortcutsSettingsView: View {
         .formStyle(.grouped)
     }
 
-    private func shortcut(for action: HotKeyAction) -> HotKeyShortcut {
+    /// `nil` when the action has no registered global shortcut, for example
+    /// when a migration could not claim the Laser Pointer default.
+    private func shortcut(for action: HotKeyAction) -> HotKeyShortcut? {
         store.settings.shortcuts.assignments[action]
-            ?? ShortcutSettings.defaults.assignments[action]
-            ?? HotKeyShortcut(keyCode: 0, modifiers: [.control, .option])
     }
 
     private func shortcut(for tool: AnnotationTool) -> HotKeyShortcut {
@@ -72,7 +72,7 @@ struct ShortcutsSettingsView: View {
     }
 
     private func update(action: HotKeyAction, shortcut: HotKeyShortcut) {
-        let previous = self.shortcut(for: action)
+        let previousAssignments = store.settings.shortcuts.assignments
         do {
             try environment.hotKeyManager.update(action: action, to: shortcut)
             do {
@@ -80,7 +80,7 @@ struct ShortcutsSettingsView: View {
                 shortcuts.assignments[action] = shortcut
                 try store.update(\AppSettings.shortcuts, to: shortcuts)
             } catch {
-                try environment.hotKeyManager.update(action: action, to: previous)
+                try environment.hotKeyManager.register(previousAssignments)
                 throw error
             }
         } catch {
@@ -121,7 +121,7 @@ struct ShortcutsSettingsView: View {
 }
 
 private struct ShortcutRecorder: NSViewRepresentable {
-    let shortcut: HotKeyShortcut
+    let shortcut: HotKeyShortcut?
     let accessibilityIdentifier: String
     let accessibilityLabel: String
     let policy: ShortcutRecorderPolicy
@@ -176,12 +176,17 @@ private enum ShortcutRecorderPolicy {
 }
 
 private final class ShortcutRecorderNSView: NSView {
-    var shortcut = HotKeyShortcut(keyCode: 0, modifiers: [.control, .option]) {
+    /// `nil` presents an unassigned shortcut as an em dash.
+    var shortcut: HotKeyShortcut? = HotKeyShortcut(keyCode: 0, modifiers: [.control, .option]) {
         didSet {
             guard shortcut != oldValue else { return }
-            setAccessibilityValue(shortcut.displayString)
+            setAccessibilityValue(Self.displayString(for: shortcut))
             needsDisplay = true
         }
+    }
+
+    private static func displayString(for shortcut: HotKeyShortcut?) -> String {
+        shortcut?.displayString ?? "—"
     }
     var policy = ShortcutRecorderPolicy.global {
         didSet {
@@ -198,7 +203,7 @@ private final class ShortcutRecorderNSView: NSView {
         super.init(frame: frameRect)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityValue(shortcut.displayString)
+        setAccessibilityValue(Self.displayString(for: shortcut))
         setAccessibilityHelp(policy.accessibilityHelp)
     }
 
@@ -256,7 +261,7 @@ private final class ShortcutRecorderNSView: NSView {
 
         let text = isRecording
             ? NSLocalizedString("Type shortcut…", comment: "Shortcut recorder active prompt")
-            : shortcut.displayString
+            : Self.displayString(for: shortcut)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: AppKitDrawingFonts.shortcutRecorder,
             .foregroundColor: NSColor.labelColor

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-04
+
+### Added
+
+- Laser Pointer (`⌃⌥L` or the menu bar): a live, multi-display presentation pointer that keeps the normal cursor while you move and shows a glowing dot only while the mouse button is down, fading emphasis strokes while dragging, click ripples, and Shift to keep several strokes on screen until released. Press 1–6 to switch color, `[` / `]` or Option-scroll to change thickness, Delete to clear, and Esc, a right click or the shortcut again to exit. The menu item shows a checkmark while it is on, the menu bar stays clickable above it, and quitting Ushot simply ends it. Defaults live in Settings → Laser Pointer. With Accessibility access, scrolling and trackpad gestures (including inertia) stay fully native on every display, and pinned images never pass scrolling to the window they cover; without it, clicks are still intercepted and ordinary scrolling is paused while the laser pointer is on. Trails are drawn on the GPU at the display's full refresh rate: each one fades and tapers continuously to a fine point with no beads or bands, the pointer dot blends into the head of its stroke, and it stays the only dot on screen.
+
+### Fixed
+
+- Re-editing multi-line text in the handwritten font (and any font with positive line leading) no longer fails with a layout mismatch; the inline editor no longer adds font leading on top of the saved line height.
+- Errors during region confirmation and pinned quick annotation now appear as a dismissible notice beside the screenshot instead of a blocking alert, so the canvas, toolbar and Escape keep responding. Remaining screenshot failure alerts open on the display under the pointer, and keys pressed while any alert is open no longer reach the screenshot underneath.
+- Pressing Return after re-editing text in region confirmation now closes the text box just like new text, instead of leaving a frame that looked editable but no longer accepted input (where a second Return pinned the screenshot). A selected text box now uses a dashed outline so it is easy to tell apart from one you are typing in.
+
 ## [0.1.17] - 2026-11-27
 
 ### Added

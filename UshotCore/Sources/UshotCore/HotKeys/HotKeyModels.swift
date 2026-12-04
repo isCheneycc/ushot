@@ -22,6 +22,7 @@ public enum HotKeyAction: UInt32, Codable, CaseIterable, Identifiable, Sendable 
     case captureAllDisplays = 5
     case colorPicker = 6
     case screenRuler = 7
+    case laserPointer = 8
 
     public var id: UInt32 { rawValue }
 
@@ -34,6 +35,7 @@ public enum HotKeyAction: UInt32, Codable, CaseIterable, Identifiable, Sendable 
         case .captureAllDisplays: return NSLocalizedString("Capture All Displays", comment: "Global shortcut action")
         case .colorPicker: return NSLocalizedString("Color Picker", comment: "Global shortcut action")
         case .screenRuler: return NSLocalizedString("Screen Ruler", comment: "Global shortcut action")
+        case .laserPointer: return NSLocalizedString("Laser Pointer", comment: "Global shortcut action")
         }
     }
 }
@@ -158,6 +160,10 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         })
     }()
 
+    /// `⌃⌥L`. Settings schema 14 adds it to older documents only when no
+    /// existing global shortcut already uses that combination.
+    public static let defaultLaserPointerShortcut = HotKeyShortcut(keyCode: 37, modifiers: [.control, .option])
+
     public static let defaults = ShortcutSettings(
         assignments: [
             .captureRegion: HotKeyShortcut(keyCode: 0, modifiers: [.control, .option]),
@@ -166,7 +172,8 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
             .captureSelectedDisplay: HotKeyShortcut(keyCode: 2, modifiers: [.control, .option]),
             .captureAllDisplays: HotKeyShortcut(keyCode: 46, modifiers: [.control, .option]),
             .colorPicker: HotKeyShortcut(keyCode: 8, modifiers: [.control, .option]),
-            .screenRuler: HotKeyShortcut(keyCode: 15, modifiers: [.control, .option])
+            .screenRuler: HotKeyShortcut(keyCode: 15, modifiers: [.control, .option]),
+            .laserPointer: ShortcutSettings.defaultLaserPointerShortcut
         ],
         annotationToolAssignments: defaultAnnotationToolAssignments
     )
