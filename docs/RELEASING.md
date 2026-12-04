@@ -2,13 +2,13 @@
 
 Ushot currently has no Developer ID certificate. Public builds are distributed from GitHub as intentionally ad-hoc signed, unnotarized artifacts; the current release and updater rollout does not require paid Apple Developer Program membership. Local development and the installed `/Applications/Ushot.app` use a separate, stable Apple Development signature so routine development does not continuously invalidate Screen Recording authorization.
 
-The fixed hardened update feed is active and currently serves Ushot 0.1.15 (build 16):
+The production feed serves Ushot 0.1.18 (build 19) at the fixed endpoint below.
 
 ```text
 https://ischeneycc.github.io/ushot/updates/v1/appcast.xml
 ```
 
-Ushot 0.1.15 (build 16) is the current published release. Protected run [`35068689202`](https://github.com/isCheneycc/ushot/actions/runs/35068689202) attempt 1 completed all 11 jobs with `publish_update_feed=true`, published and anonymously verified exactly five immutable assets, independently signed its archive, and extended the authenticated production feed while retaining 0.1.14 and the earlier signed history. This release adds bundled handwriting fonts, single-stroke hand-drawn arrows, saved text and arrow defaults, and a movable screenshot toolbar.
+Ushot 0.1.15 (build 16) shipped on September 16, 2026. Protected run [`35068689202`](https://github.com/isCheneycc/ushot/actions/runs/35068689202) attempt 1 completed all 11 jobs with `publish_update_feed=true`, published and anonymously verified exactly five immutable assets, independently signed its archive, and extended the authenticated production feed while retaining 0.1.14 and the earlier signed history. This release adds bundled handwriting fonts, single-stroke hand-drawn arrows, saved text and arrow defaults, and a movable screenshot toolbar.
 
 Previously published Ushot 0.1.13 waits for enabled history saves before editor close or app termination, preserves shared history edits, and prevents pending autosaves from recreating deleted items. It also fixes Blur/Mosaic after region resizing, smart-snap cancellation and restart admission for language or settings changes, and removes the inactive log-level option. Its feed-enabled publication makes those improvements available to supported installed versions through a manual **Check for Updates…** request; permission may still need to be granted again after replacement because ad-hoc TCC continuity is not guaranteed.
 
@@ -169,6 +169,22 @@ scripts/package-release.sh \
 
 ## Exact release assets
 
+GitHub published the immutable [v0.1.18 Release](https://github.com/isCheneycc/ushot/releases/tag/v0.1.18) (ID `468666159`) at `2026-12-04T03:52:25Z`. Ushot 0.1.18 (build 19) requires macOS 15 or later. [Protected run 47259566334](https://github.com/isCheneycc/ushot/actions/runs/47259566334) completed all 11 jobs on attempt 1 with `publish_update_feed=true`. After [PR #38](https://github.com/isCheneycc/ushot/pull/38) merged, [main CI 47257842623](https://github.com/isCheneycc/ushot/actions/runs/47257842623) passed on commit `9e69d98cbf0e59806bbae5d6ba871c57823af7cc`. Annotated tag object `2803a2107ea5cc49f75d6997491270ee74124ed3` points to that commit.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `SHA256SUMS.txt` | 379 | `58e6d308fea4a87c64daca0633a8d1794b316f4592c18148cb8085ebbe4ed61d` |
+| `Ushot-0.1.18-arm64.dmg` | 20,520,397 | `b296afbfe672d0400b8903e5a9fc52f09fb95517666f6cc249ea7c61c73507f3` |
+| `Ushot-0.1.18-arm64.dSYM.zip` | 6,775,398 | `27f22e007fabb051c8d2598b86d2eecaadc455f9dbddc7e17242352cc5c0a174` |
+| `Ushot-0.1.18-arm64.release-manifest.json` | 898 | `e7fe37a18fe9f5553cdb81bb2e953dbb00e06f61d1ad4837c8bb7d0f01558f28` |
+| `Ushot-0.1.18-arm64.zip` | 19,073,931 | `0f729d45dafe5791398fd77310947cacbb97637c6f56420095bb493317972a7a` |
+
+The workflow and an independent anonymous download verified all five assets. The public ZIP and the complete signed feed passed Ed25519 verification with the app's embedded public key. The feed passed the app's raw-XML policy and matched the release-note source. The live feed, authenticated artifact and sole Pages file matched byte for byte (12,782 bytes, SHA-256 `ee1141e20eb5fc7b75c911c53681682d098c3918b166e2977acde5ae8ab5768a`). The feed retains 0.1.18/19, 0.1.17/18, 0.1.16/17, 0.1.15/16, 0.1.14/15, 0.1.13/14, 0.1.12/13, 0.1.11/12. Versions 0.1.16 through 0.1.18 require macOS 15.0. The five older items require macOS 14.0. The legacy endpoint returned HTTP 404.
+
+Authenticated-feed artifact `15807816814` has REST digest `sha256:875b7d217d861f723577566b1c45573746da8e201d03912ed5e19550a611cf86`. Pages artifact `15807747184` has REST digest `sha256:6709e4d8faff3987cc8f8f4e99c44cc72e07566ea8944780f7f6269ec2f804ca`. Pages deployment `8276293491` reached success status `23912699741` at `2026-12-04T03:58:53Z`. All three environments admitted only `v0.1.18` and retained the required owner review. Only `update-feed-signing` held the signing secret.
+
+The following entries preserve earlier publication evidence and environment state at their respective release dates.
+
 The immutable published [v0.1.17](https://github.com/isCheneycc/ushot/releases/tag/v0.1.17) Release (id `460214193`, published `2026-11-27T05:49:12Z`) requires macOS 15 or later. Protected run [45936333646](https://github.com/isCheneycc/ushot/actions/runs/45936333646) attempt 1 completed all 11 jobs with `publish_update_feed=true`. PR [#36](https://github.com/isCheneycc/ushot/pull/36) and exact main CI [45935634833](https://github.com/isCheneycc/ushot/actions/runs/45935634833) preceded annotated tag object `613688643017e025fdde28df11854bf08b076fcf`, bound to protected-main commit `04d68dea24e16a4901025ead686e671898c9678c`.
 
 | Asset | Bytes | SHA-256 |
@@ -182,8 +198,6 @@ The immutable published [v0.1.17](https://github.com/isCheneycc/ushot/releases/t
 Workflow and independent anonymous asset validation passed. Independent public-key Ed25519 checks passed for the complete feed and public ZIP, followed by the app-identical raw-XML policy and exact minimum-system/release-note checks. The 10,993 live bytes match the preserved signed artifact and sole Pages file, SHA-256 `0ca91cc173267fb124972cf31e76fefc2e527f0113919653a3151763f2617585`. Identities are 0.1.17/18, 0.1.16/17, 0.1.15/16, 0.1.14/15, 0.1.13/14, 0.1.12/13 and 0.1.11/12. Items 0.1.17 and 0.1.16 require macOS 15.0; retained older items preserve macOS 14.0. The legacy endpoint remains HTTP 404.
 
 Authenticated-feed artifact `15175119270` has REST digest `sha256:e729720b3c816bcd54550c12e47d4a06dcf24a4fb53a3b155aeb18d9b1c2603f`; Pages artifact `15175925444` has REST digest `sha256:3474282fe119862149ab8af71c09979e994f580a61979d782f1139b51722c8ed`. Deployment `8102885960` reached success status `23283799778` at `2026-11-27T05:52:31Z`. All three environment allowlists admit only exact tag `v0.1.17`, with original required reviewers retained and the signing key remaining exclusively in `update-feed-signing`.
-
-The following entries preserve earlier publication evidence and environment state at their respective release dates.
 
 The immutable published [v0.1.16](https://github.com/isCheneycc/ushot/releases/tag/v0.1.16) Release (id `437399984`, published `2026-11-07T06:57:39Z`) requires macOS 15 or later. Protected run [42348589461](https://github.com/isCheneycc/ushot/actions/runs/42348589461) attempt 1 completed all 11 jobs with `publish_update_feed=true`. PR [#34](https://github.com/isCheneycc/ushot/pull/34) and exact main CI [42348184538](https://github.com/isCheneycc/ushot/actions/runs/42348184538) preceded annotated tag object `f167e0d8d94f8ba46e5c8b5d262bd914f8d1681f`, bound to protected-main commit `779d05ce083b97d8afbf0f977fd60a347202fbce`.
 
