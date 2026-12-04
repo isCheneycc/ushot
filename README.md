@@ -66,6 +66,7 @@ Grant Screen Recording permission when macOS asks, press `⌃⌥A`, select a reg
 | Capture All Displays | `⌃⌥M` |
 | Color Picker | `⌃⌥C` |
 | Screen Ruler | `⌃⌥R` |
+| Laser Pointer | `⌃⌥L` |
 
 Color Picker freezes the screen by default. Turn off **Settings → Color Picker → Freeze screen while picking colors** to sample the live screen instead.
 
@@ -74,7 +75,7 @@ Global shortcuts are configurable, and F1–F20 can be assigned without an addit
 ## Privacy by design
 
 - **Screen Recording is required** for capture, color sampling, and other pixel access. Pixels are read only after an explicit user action and are processed on the Mac.
-- **Accessibility is optional.** It refines smart region snapping from an application window to a stable control hierarchy. During capture, Tab selects the next parent level (up to the whole display), Shift-Tab selects the previous child level, and Option-scroll remains available. Ordinary capture and window-level snapping continue to work when permission is absent, denied, or revoked.
+- **Accessibility is optional.** It refines smart region snapping from an application window to a stable control hierarchy. During capture, Tab selects the next parent level (up to the whole display), Shift-Tab selects the previous child level, and Option-scroll remains available. Ordinary capture and window-level snapping continue to work when permission is absent, denied, or revoked. With it, ordinary scrolling also stays native while the Laser Pointer is on.
 - **History is opt-in.** Disabling history stops new records; it does not silently delete existing ones.
 - **Network access is user-initiated.** The only normal network entry is **Check for Updates…**. Those HTTPS requests expose ordinary connection metadata to GitHub Pages and GitHub Releases, but Ushot adds no screenshot, annotation, clipboard, history, advertising identifier, or system profile.
 

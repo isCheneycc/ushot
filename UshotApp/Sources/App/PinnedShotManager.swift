@@ -16,7 +16,13 @@ final class PinnedShotManager {
     private let admitAppWork: @MainActor () throws -> Void
     private var pinnedControllers: [UUID: PinnedShotPanelController] = [:]
     private var pinnedControllerOrder: [UUID] = []
-    private var regionDraftController: PinnedShotPanelController?
+    private var regionDraftController: PinnedShotPanelController? {
+        didSet {
+            guard regionDraftController == nil, oldValue != nil else { return }
+            scheduleDeferredErrorReport()
+        }
+    }
+    private var errorsDeferredDuringRegionDraft: [Error] = []
     private var preparedRegionDraftToolbarController: PinnedShotToolbarController?
     private var canvasEditorLeases: [ObjectIdentifier: UUID] = [:]
     private var memoryPressureSource: DispatchSourceMemoryPressure?
@@ -151,7 +157,7 @@ final class PinnedShotManager {
             self?.presentCanvasEditor(for: session, reason: "pinned-toolbar-action")
         }
         controller.onError = { [weak self] error in
-            self?.onError?(error)
+            self?.reportError(error)
         }
         registerPinnedController(controller)
         if captureSettings.automaticallyOpensCanvasEditor {
@@ -246,7 +252,7 @@ final class PinnedShotManager {
             self?.presentCanvasEditor(for: session, reason: "region-toolbar-action")
         }
         controller.onError = { [weak self] error in
-            self?.onError?(error)
+            self?.reportError(error)
         }
         controller.onRegionDraftPinned = { [weak self, weak controller] pinnedIdentifier in
             guard let self,
@@ -339,7 +345,46 @@ final class PinnedShotManager {
         AppLog.capture.error(
             "Region draft geometry update failed: \(error.localizedDescription, privacy: .public)"
         )
-        onError?(error)
+        guard let regionDraftController, regionDraftController.isRegionDraft else {
+            reportError(error)
+            return
+        }
+        regionDraftController.presentRegionGeometryFailure(error)
+    }
+
+    var hasRegionDraft: Bool { regionDraftController != nil }
+
+    /// The single exit for errors that need the application's modal alert.
+    /// While a region confirmation owns the screen, its frozen overlay and
+    /// toolbar must keep input, so an error owned by another screenshot (for
+    /// example a pinned image's history save) waits until that confirmation
+    /// ends instead of starting a modal session above it.
+    private func reportError(_ error: Error) {
+        guard regionDraftController != nil else {
+            onError?(error)
+            return
+        }
+        errorsDeferredDuringRegionDraft.append(error)
+        let nsError = error as NSError
+        AppLog.capture.error(
+            "Deferred screenshot error until the active region confirmation ends: pending=\(self.errorsDeferredDuringRegionDraft.count, privacy: .public), domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public)"
+        )
+    }
+
+    private func scheduleDeferredErrorReport() {
+        guard !errorsDeferredDuringRegionDraft.isEmpty else { return }
+        // Let the ending confirmation finish its close/Pin transition first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.regionDraftController == nil else { return }
+            let errors = self.errorsDeferredDuringRegionDraft
+            self.errorsDeferredDuringRegionDraft.removeAll()
+            AppLog.capture.notice(
+                "Reporting screenshot errors deferred by region confirmation: count=\(errors.count, privacy: .public)"
+            )
+            for error in errors {
+                self.onError?(error)
+            }
+        }
     }
 
     func pinCurrentRegionDraft() {
@@ -436,7 +481,7 @@ final class PinnedShotManager {
                 "Rejected canvas-editor presentation during an update transaction: reason=\(reason, privacy: .public)"
             )
             NSSound.beep()
-            onError?(error)
+            reportError(error)
             return
         }
         guard let onOpenEditor else {
@@ -558,7 +603,7 @@ final class PinnedShotManager {
                 store: historyStore,
                 settingsStore: settingsStore,
                 updateSensitiveActivityTracker: updateSensitiveActivityTracker,
-                onError: { [weak self] error in self?.onError?(error) }
+                onError: { [weak self] error in self?.reportError(error) }
             )
             session.attachHistoryRecorder(recorder)
         }
@@ -578,7 +623,7 @@ final class PinnedShotManager {
             let pngData = try exporter.pngData(for: image.image)
             try writeImageToPasteboard(image.image, pngData: pngData)
         } catch {
-            onError?(error)
+            reportError(error)
         }
     }
 
@@ -635,9 +680,9 @@ final class PinnedShotManager {
     private func pauseAutomaticSaving(after originalError: Error) {
         do {
             try settingsStore.update(\AppSettings.capture.automaticallySaves, to: false)
-            onError?(originalError)
+            reportError(originalError)
         } catch {
-            onError?(ScreenshotAppError.settingsPersistenceFailed(
+            reportError(ScreenshotAppError.settingsPersistenceFailed(
                 description: "\(originalError.localizedDescription) The automatic-save setting also could not be paused: \(error.localizedDescription)"
             ))
         }
@@ -825,6 +870,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
     private var isApplyingEditorSettings = false
     private var activeEntranceAnimation: EntranceAnimation?
     private var entranceAnimationTimer: Timer?
+    private var surfaceNotice: PinnedShotSurfaceNoticePanel?
 
     var isRegionDraft: Bool { presentationMode.isRegionDraft }
     var presentedFrame: CGRect { imagePanel.frame }
@@ -1314,6 +1360,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
             return false
         }
         canvasEditorPresented = true
+        dismissSurfaceNotice(reason: "canvas-editor-open")
         restoresToolbarAfterCanvasEditor = presentationMode.showsToolbar
         if presentationMode.showsToolbar {
             setPinnedToolbarVisible(
@@ -1400,6 +1447,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
     }
 
     private func prepareToolbarForDetachment(reason: String) {
+        dismissSurfaceNotice(reason: "toolbar-detached-\(reason)")
         finishToolbarMove(reason: reason)
         resolveActiveLineWidthEdit(.cancel, reason: reason)
         toolbarController.prepareForReuse()
@@ -1453,6 +1501,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
             && (keyWindow == nil || keyWindow === imagePanel || keyWindow === toolbarPanel)
         abandonEntranceAnimation(reason: "close-\(reason.rawValue)")
         closeReason = reason
+        dismissSurfaceNotice(reason: "close-\(reason.rawValue)")
         disableAnnotationEditing(reason: "close-\(reason.rawValue)")
         AppLog.capture.notice(
             "Closing pinned screenshot: id=\(self.identifier.uuidString, privacy: .public), reason=\(reason.rawValue, privacy: .public)"
@@ -1487,6 +1536,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
 
     func windowWillClose(_ notification: Notification) {
         abandonEntranceAnimation(reason: "window-will-close")
+        dismissSurfaceNotice(reason: "window-will-close")
         cancelActiveExport(reason: "window-will-close")
         disableAnnotationEditing(reason: "window-will-close")
         let externalDragCloseReason = closeReason?.rawValue ?? "window-without-explicit-reason"
@@ -1580,6 +1630,9 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
     }
 
     private func ownsKeyboardEvent(_ event: NSEvent) -> Bool {
+        // Any application-modal dialog owns the keyboard. Never let a key
+        // pass through it to cancel, copy or retarget this screenshot.
+        guard NSApplication.shared.modalWindow == nil else { return false }
         var candidate = event.window ?? NSApplication.shared.keyWindow
         while let window = candidate {
             if window === imagePanel || window === toolbarPanel {
@@ -1856,7 +1909,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
                 )
                 return
             }
-            self.onError?(error)
+            self.presentSurfaceError(error, origin: .annotationEditing)
         }
 
         toolbarPanel.level = presentationMode.isRegionDraft
@@ -2365,7 +2418,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
             AppLog.capture.error(
                 "Failed to persist annotation line-width default: \(error.localizedDescription, privacy: .public)"
             )
-            onError?(error)
+            presentSurfaceError(error, origin: .annotationEditing)
         }
     }
 
@@ -2387,7 +2440,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
             AppLog.capture.error(
                 "Failed to persist annotation line-width unit: \(error.localizedDescription, privacy: .public)"
             )
-            onError?(error)
+            presentSurfaceError(error, origin: .annotationEditing)
         }
     }
 
@@ -2430,6 +2483,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
         guard admitPointerIdleOutput(action: "pin") else { return }
         guard resolveActiveTextEditing(reason: "region-pin") else { return }
         disableAnnotationEditing(reason: "region-pin")
+        dismissSurfaceNotice(reason: "region-pin")
         regionDraftTransitionInProgress = true
         regionDraftImageIgnoredMouseEvents = imagePanel.ignoresMouseEvents
         imagePanel.ignoresMouseEvents = true
@@ -2487,7 +2541,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
                 AppLog.capture.error(
                     "Region draft could not resolve its latest render before Pin: id=\(self.identifier.uuidString, privacy: .public), error=\(error.localizedDescription, privacy: .public)"
                 )
-                self.onError?(error)
+                self.presentSurfaceError(error, origin: .pin)
             }
         }
     }
@@ -2513,6 +2567,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
         imagePanel.setFrame(frame, display: true, animate: false)
         imageView.frame = imagePanel.contentView?.bounds ?? NSRect(origin: .zero, size: frame.size)
         imageView.refreshWindowInteractionState()
+        imageView.adoptPinnedTextReeditSelectionPolicy()
         self.regionDraftChromeView = nil
         self.regionDraftContainerView = nil
         AppLog.capture.notice(
@@ -2817,7 +2872,129 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
         AppLog.export.error(
             "Screenshot output failed: action=\(action, privacy: .public), regionConfirmation=\(self.presentationMode.isRegionDraft, privacy: .public), error=\(error.localizedDescription, privacy: .public)"
         )
-        onError?(error)
+        presentSurfaceError(error, origin: .output)
+    }
+
+    private enum SurfaceErrorOrigin: String {
+        case annotationEditing = "annotation-editing"
+        case regionGeometry = "region-geometry"
+        case output
+        case pin
+        case admission
+    }
+
+    func presentRegionGeometryFailure(_ error: Error) {
+        presentSurfaceError(error, origin: .regionGeometry)
+    }
+
+    /// Non-fatal errors that belong to a live screenshot surface stay on that
+    /// surface as a non-blocking notice. A region confirmation keeps its
+    /// frozen overlay and toolbar on screen, so every retryable error there
+    /// uses the notice; a pinned image uses it for quick-annotation editing
+    /// errors. Nothing here may start a modal session underneath capture-level
+    /// panels. A closed or hidden surface, or one whose session the full
+    /// Canvas Editor owns, keeps the application's alert path.
+    private func presentSurfaceError(_ error: Error, origin: SurfaceErrorOrigin) {
+        let nsError = error as NSError
+        let surfaceOwnsError = closeReason == nil
+            && !canvasEditorPresented
+            && !imageIsHidden
+            && imagePanel.isVisible
+            && (presentationMode.isRegionDraft || origin == .annotationEditing)
+        guard surfaceOwnsError else {
+            AppLog.capture.error(
+                "Routed screenshot surface error to the application alert: id=\(self.identifier.uuidString, privacy: .public), origin=\(origin.rawValue, privacy: .public), regionDraft=\(self.presentationMode.isRegionDraft, privacy: .public), closing=\(self.closeReason != nil, privacy: .public), canvasEditor=\(self.canvasEditorPresented, privacy: .public), domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public)"
+            )
+            onError?(error)
+            return
+        }
+        AppLog.capture.error(
+            "Presenting non-blocking screenshot surface notice: id=\(self.identifier.uuidString, privacy: .public), origin=\(origin.rawValue, privacy: .public), regionDraft=\(self.presentationMode.isRegionDraft, privacy: .public), replacedExisting=\(self.surfaceNotice != nil, privacy: .public), domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public)"
+        )
+        showSurfaceNotice(message: error.localizedDescription)
+    }
+
+    private func showSurfaceNotice(message: String) {
+        let anchor: NSWindow = presentationMode.showsToolbar && toolbarPanel.isVisible
+            ? toolbarPanel
+            : imagePanel
+        let notice: PinnedShotSurfaceNoticePanel
+        if let surfaceNotice {
+            notice = surfaceNotice
+        } else {
+            notice = PinnedShotSurfaceNoticePanel()
+            notice.onClose = { [weak self] reason in
+                self?.dismissSurfaceNotice(reason: reason)
+            }
+            surfaceNotice = notice
+        }
+        if let parent = notice.parent, parent !== anchor {
+            parent.removeChildWindow(notice)
+        }
+        notice.level = NSWindow.Level(
+            rawValue: max(imagePanel.level.rawValue, toolbarPanel.level.rawValue) + 1
+        )
+        notice.show(message: message)
+        positionSurfaceNotice(notice, anchor: anchor)
+        if notice.parent == nil {
+            anchor.addChildWindow(notice, ordered: .above)
+        }
+        notice.orderFrontRegardless()
+    }
+
+    /// Places the notice beside its anchor on the side away from the selected
+    /// content, falling back to the other side and finally to the inside top
+    /// edge, always within the anchor's visible screen area.
+    private func positionSurfaceNotice(_ notice: NSWindow, anchor: NSWindow) {
+        let contentFrame = regionToolbarAnchorFrame
+        let anchorFrame = anchor === imagePanel ? contentFrame : anchor.frame
+        let size = notice.frame.size
+        let spacing: CGFloat = 8
+        let screen = NSScreen.screens.first {
+            $0.frame.contains(CGPoint(x: anchorFrame.midX, y: anchorFrame.midY))
+        } ?? anchor.screen ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else {
+            notice.setFrameOrigin(CGPoint(
+                x: anchorFrame.midX - size.width / 2,
+                y: anchorFrame.maxY + spacing
+            ))
+            return
+        }
+        let aboveY = anchorFrame.maxY + spacing
+        let belowY = anchorFrame.minY - spacing - size.height
+        let fitsAbove = aboveY + size.height <= visible.maxY - spacing
+        let fitsBelow = belowY >= visible.minY + spacing
+        let prefersBelow = anchor !== imagePanel && anchorFrame.midY < contentFrame.midY
+        let y: CGFloat
+        if prefersBelow ? fitsBelow : !fitsAbove && fitsBelow {
+            y = belowY
+        } else if fitsAbove {
+            y = aboveY
+        } else {
+            y = anchorFrame.maxY - spacing - size.height
+        }
+        let x = anchorFrame.midX - size.width / 2
+        let minimumX = visible.minX + spacing
+        let maximumX = visible.maxX - spacing - size.width
+        let minimumY = visible.minY + spacing
+        let maximumY = visible.maxY - spacing - size.height
+        notice.setFrameOrigin(CGPoint(
+            x: maximumX >= minimumX ? min(max(x, minimumX), maximumX) : visible.midX - size.width / 2,
+            y: maximumY >= minimumY ? min(max(y, minimumY), maximumY) : visible.midY - size.height / 2
+        ))
+    }
+
+    private func dismissSurfaceNotice(reason: String) {
+        guard let notice = surfaceNotice else { return }
+        surfaceNotice = nil
+        notice.invalidateTimer()
+        notice.onClose = nil
+        notice.parent?.removeChildWindow(notice)
+        notice.orderOut(nil)
+        notice.close()
+        AppLog.capture.notice(
+            "Dismissed screenshot surface notice: id=\(self.identifier.uuidString, privacy: .public), reason=\(reason, privacy: .public)"
+        )
     }
 
     private func beginExport(action: ExportAction, externalDragGestureID: UUID? = nil) -> ExportTransaction? {
@@ -3109,6 +3286,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
             ) else { return }
         }
         presentationMode = .pinned(showsToolbar: visible)
+        dismissSurfaceNotice(reason: "toolbar-visibility-\(reason)")
         if visible {
             toolbarController.setRegionActionsVisible(false)
             resizeToolbarPanelToFittingSize()
@@ -3342,7 +3520,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
                 "Rejected overlapping external drag: id=\(self.identifier.uuidString, privacy: .public), activePromises=\(self.promiseDelegates.count, privacy: .public)"
             )
             NSSound.beep()
-            onError?(error)
+            presentSurfaceError(error, origin: .output)
             return
         }
 
@@ -3456,7 +3634,7 @@ private final class PinnedShotPanelController: NSObject, NSWindowDelegate, NSDra
                 "Rejected pinned screenshot action during an update transaction: action=\(action, privacy: .public), id=\(self.identifier.uuidString, privacy: .public)"
             )
             NSSound.beep()
-            onError?(error)
+            presentSurfaceError(error, origin: .admission)
             return false
         }
     }
@@ -4050,6 +4228,141 @@ private final class PinnedShotToolbarPanel: NSPanel {
             return
         }
         onEscape()
+    }
+}
+
+/// A non-activating, non-modal error notice attached to one screenshot
+/// surface. It never becomes key or runs a modal session, so the canvas,
+/// toolbar, Escape and output actions keep working while it is visible.
+@MainActor
+private final class PinnedShotSurfaceNoticePanel: NSPanel {
+    static let maximumMessageWidth: CGFloat = 360
+    static let autoDismissInterval: TimeInterval = 10
+
+    var onClose: ((String) -> Void)?
+    private let messageField = NSTextField(wrappingLabelWithString: "")
+    private var dismissTimer: Timer?
+
+    init() {
+        super.init(
+            contentRect: CGRect(x: 0, y: 0, width: 240, height: 40),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        animationBehavior = .none
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        setAccessibilityIdentifier("capture.surface.notice")
+        setAccessibilityRole(.popover)
+
+        let background = NSVisualEffectView()
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 10
+        background.layer?.masksToBounds = true
+
+        let icon = NSImageView()
+        icon.image = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill",
+            accessibilityDescription: nil
+        )
+        icon.contentTintColor = .systemYellow
+        icon.setAccessibilityElement(false)
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+
+        messageField.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+        messageField.textColor = .labelColor
+        messageField.maximumNumberOfLines = 6
+        messageField.preferredMaxLayoutWidth = Self.maximumMessageWidth
+        messageField.isSelectable = false
+        messageField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let closeTitle = NSLocalizedString("Close", comment: "Close a non-blocking screenshot error notice")
+        let closeButton = FirstMouseButton(
+            image: NSImage(systemSymbolName: "xmark", accessibilityDescription: closeTitle)
+                ?? NSImage(),
+            target: nil,
+            action: nil
+        )
+        closeButton.isBordered = false
+        closeButton.bezelStyle = .regularSquare
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.toolTip = closeTitle
+        closeButton.setAccessibilityLabel(closeTitle)
+        closeButton.setAccessibilityIdentifier("capture.surface.notice.close")
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let stack = NSStackView(views: [icon, messageField, closeButton])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 10)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: background.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18)
+        ])
+        contentView = background
+        closeButton.target = self
+        closeButton.action = #selector(closeButtonPressed(_:))
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    func show(message: String) {
+        messageField.stringValue = message
+        messageField.setAccessibilityLabel(message)
+        contentView?.layoutSubtreeIfNeeded()
+        setContentSize(contentView?.fittingSize ?? frame.size)
+        dismissTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.autoDismissInterval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.dismissTimer = nil
+                self?.onClose?("timeout")
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dismissTimer = timer
+        NSAccessibility.post(
+            element: self,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
+    }
+
+    func invalidateTimer() {
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+    }
+
+    @objc private func closeButtonPressed(_ sender: Any?) {
+        onClose?("close-button")
+    }
+
+    /// The notice never becomes key, so its only control must act on the
+    /// first click instead of treating it as a window-activation click.
+    private final class FirstMouseButton: NSButton {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }
 

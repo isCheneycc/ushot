@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 public struct AppSettings: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 13
+    public static let currentSchemaVersion = 14
 
     public var schemaVersion: Int
     public var general: GeneralSettings
@@ -10,6 +10,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var output: OutputSettings
     public var editor: EditorSettings
     public var colorPicker: ColorPickerSettings
+    public var laserPointer: LaserPointerSettings
     public var shortcuts: ShortcutSettings
     public var history: HistorySettings
     public var advanced: AdvancedSettings
@@ -21,6 +22,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         output: OutputSettings = .init(),
         editor: EditorSettings = .init(),
         colorPicker: ColorPickerSettings = .init(),
+        laserPointer: LaserPointerSettings = .init(),
         shortcuts: ShortcutSettings = .defaults,
         history: HistorySettings = .init(),
         advanced: AdvancedSettings = .init()
@@ -31,6 +33,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.output = output
         self.editor = editor
         self.colorPicker = colorPicker
+        self.laserPointer = laserPointer
         self.shortcuts = shortcuts
         self.history = history
         self.advanced = advanced
@@ -43,6 +46,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case output
         case editor
         case colorPicker
+        case laserPointer
         case shortcuts
         case history
         case advanced
@@ -63,6 +67,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
             from: container.superDecoder(forKey: .colorPicker),
             allowsMissingFreezePreference: schemaVersion <= 11
         )
+        // Schema 14 introduced the laser pointer. Older documents receive the
+        // factory defaults; a current document must contain the key.
+        if schemaVersion <= 13, !container.contains(.laserPointer) {
+            laserPointer = LaserPointerSettings()
+        } else {
+            laserPointer = try container.decode(LaserPointerSettings.self, forKey: .laserPointer)
+        }
         shortcuts = try container.decode(ShortcutSettings.self, forKey: .shortcuts)
         history = try container.decode(HistorySettings.self, forKey: .history)
         advanced = try container.decode(AdvancedSettings.self, forKey: .advanced)
@@ -76,6 +87,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(output, forKey: .output)
         try container.encode(editor, forKey: .editor)
         try container.encode(colorPicker, forKey: .colorPicker)
+        try container.encode(laserPointer, forKey: .laserPointer)
         try container.encode(shortcuts, forKey: .shortcuts)
         try container.encode(history, forKey: .history)
         try container.encode(advanced, forKey: .advanced)

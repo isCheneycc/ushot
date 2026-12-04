@@ -6,7 +6,7 @@ Ushot is a local-first utility. Screenshot pixels and user-created content stay 
 
 macOS Screen Recording permission is required for screenshots, the color picker and other pixel sampling. Screen pixels are read only in response to an explicit capture or color-picker action and are processed locally.
 
-Window-level smart region snapping works without Accessibility permission. The optional Accessibility permission is used only to refine a hovered application window to a useful interface control. Denying or revoking it leaves ordinary capture and window snapping available. Ushot uses public macOS APIs and never queries its own capture overlay as the target element.
+Window-level smart region snapping works without Accessibility permission. The optional Accessibility permission is used only to refine a hovered application window to a useful interface control. Denying or revoking it leaves ordinary capture and window snapping available. While the Laser Pointer is on, the same permission lets Ushot observe mouse events only (never keys) so it can keep clicks from reaching the app underneath while scrolling stays native; without it the laser pointer still works, but ordinary scrolling is paused while it is on. These events are handled in memory and never recorded. Ushot uses public macOS APIs and never queries its own capture overlay as the target element.
 
 The GitHub distribution has no Developer ID signature or Apple notarization. Installing the published manual-only 0.1.2 or 0.1.3 transition, or a later online update, can cause macOS to request Screen Recording or Accessibility permission again. Apple Developer Program membership is not required for this ad-hoc distribution.
 

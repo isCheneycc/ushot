@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var canvasEditorManager: CanvasEditorManager?
     private var colorPickerCoordinator: ColorPickerCoordinator?
     private var screenRulerCoordinator: ScreenRulerCoordinator?
+    private var laserPointerCoordinator: LaserPointerCoordinator?
     private var cancellables: Set<AnyCancellable> = []
     private var terminationTask: Task<Void, Never>?
     private var terminationReady = false
@@ -41,10 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if isUITestLaunch {
                 AppLog.lifecycle.debug("Skipping global hot-key registration for isolated UI testing")
             } else {
-                try environment.hotKeyManager.register(environment.settingsStore.settings.shortcuts.assignments)
+                _ = try LaunchHotKeyRegistration.register(
+                    using: environment.hotKeyManager,
+                    settingsStore: environment.settingsStore
+                )
             }
 #else
-            try environment.hotKeyManager.register(environment.settingsStore.settings.shortcuts.assignments)
+            _ = try LaunchHotKeyRegistration.register(
+                using: environment.hotKeyManager,
+                settingsStore: environment.settingsStore
+            )
 #endif
             environment.hotKeyManager.onAction = { [weak self] action in
                 self?.handle(action)
@@ -64,6 +71,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             statusBarController.onCheckForUpdates = { [weak self] in
                 self?.checkForUpdates()
+            }
+            statusBarController.isActionActive = { [weak self] action in
+                switch action {
+                case .laserPointer:
+                    return self?.laserPointerCoordinator?.isSessionActive == true
+                case .captureRegion, .captureWindow, .captureCurrentDisplay, .captureSelectedDisplay,
+                     .captureAllDisplays, .colorPicker, .screenRuler:
+                    return false
+                }
             }
             self.statusBarController = statusBarController
 
@@ -146,6 +162,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.presentToolError(error, title: NSLocalizedString("Screen Ruler Failed", comment: "Screen ruler error title"))
             }
             self.screenRulerCoordinator = screenRulerCoordinator
+
+            let laserPointerCoordinator = LaserPointerCoordinator(settingsStore: environment.settingsStore)
+            laserPointerCoordinator.onError = { [weak self] error in
+                self?.presentToolError(error, title: NSLocalizedString("Laser Pointer Failed", comment: "Laser pointer error title"))
+            }
+            self.laserPointerCoordinator = laserPointerCoordinator
 
             environment.onRequestLanguageChange = { [weak self] language, change in
                 guard let self else {
@@ -231,6 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presentTerminationError(error)
             return .terminateCancel
         }
+        // The laser pointer holds no unsaved state, so it never blocks
+        // quitting; end it once termination is admitted instead.
+        laserPointerCoordinator?.stop(reason: "application-termination")
 
         AppLog.lifecycle.notice("Draining latest annotation renders and history saves before termination")
         terminationTask = Task { @MainActor [self] in
@@ -259,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         colorPickerCoordinator?.cancel()
         screenRulerCoordinator?.cancel()
+        laserPointerCoordinator?.stop(reason: "application-termination")
         pinnedShotManager?.closeForApplicationTermination()
         do {
             try environment?.hotKeyManager.unregisterAll()
@@ -285,6 +311,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handle(_ action: HotKeyAction) {
+        // The laser pointer toggles: a second request only ends the live
+        // session, so ending it must never depend on new-work admission.
+        if action == .laserPointer, laserPointerCoordinator?.isSessionActive == true {
+            laserPointerCoordinator?.stop(reason: "toggle")
+            return
+        }
         do {
             try admitNewAppWork(action: String(describing: action))
         } catch {
@@ -297,15 +329,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switch action {
         case .captureRegion, .captureWindow, .captureCurrentDisplay, .captureSelectedDisplay, .captureAllDisplays:
+            // End the laser pointer synchronously so it can never enter the capture.
+            laserPointerCoordinator?.stop(reason: "capture-started")
             colorPickerCoordinator?.cancel()
             screenRulerCoordinator?.cancel()
             captureWorkflow?.perform(action)
         case .colorPicker:
+            laserPointerCoordinator?.stop(reason: "color-picker-started")
             screenRulerCoordinator?.cancel()
             colorPickerCoordinator?.start()
         case .screenRuler:
+            laserPointerCoordinator?.stop(reason: "screen-ruler-started")
             colorPickerCoordinator?.cancel()
             screenRulerCoordinator?.start()
+        case .laserPointer:
+            // A capture session (including an uncommitted region selection)
+            // owns the screen until it ends; never cover it with the laser.
+            guard captureWorkflow?.isSessionActive != true, pinnedShotManager?.hasRegionDraft != true else {
+                AppLog.laserPointer.notice("Rejected laser pointer start while a capture session is active")
+                NSSound.beep()
+                return
+            }
+            colorPickerCoordinator?.cancel()
+            screenRulerCoordinator?.cancel()
+            laserPointerCoordinator?.start()
         }
     }
 
@@ -383,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let captureActive = captureWorkflow?.isSessionActive == true
         let colorPickerActive = colorPickerCoordinator?.isSessionActive == true
         let screenRulerActive = screenRulerCoordinator?.isSessionActive == true
+        let laserPointerActive = laserPointerCoordinator?.isSessionActive == true
         let editorActive = canvasEditorManager?.hasOpenEditors == true
         let historyActive = historyWindowController?.hasBlockingUpdateActivity == true
         let pinnedActivity = pinnedShotManager?.hasBlockingUpdateActivity == true
@@ -392,13 +440,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             !captureActive,
             !colorPickerActive,
             !screenRulerActive,
+            !laserPointerActive,
             !editorActive,
             !historyActive,
             !pinnedActivity,
             backgroundActivityCount == 0
         else {
             AppLog.updates.notice(
-                "Rejected lifecycle action while app work is active: action=\(action, privacy: .public), capture=\(captureActive, privacy: .public), colorPicker=\(colorPickerActive, privacy: .public), screenRuler=\(screenRulerActive, privacy: .public), editor=\(editorActive, privacy: .public), history=\(historyActive, privacy: .public), pinnedActivity=\(pinnedActivity, privacy: .public), backgroundActivities=\(backgroundActivityCount, privacy: .public)"
+                "Rejected lifecycle action while app work is active: action=\(action, privacy: .public), capture=\(captureActive, privacy: .public), colorPicker=\(colorPickerActive, privacy: .public), screenRuler=\(screenRulerActive, privacy: .public), laserPointer=\(laserPointerActive, privacy: .public), editor=\(editorActive, privacy: .public), history=\(historyActive, privacy: .public), pinnedActivity=\(pinnedActivity, privacy: .public), backgroundActivities=\(backgroundActivityCount, privacy: .public)"
             )
             throw UpdateCheckError.rejected(reason: rejectionReason)
         }
@@ -1033,14 +1082,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = NSLocalizedString("Screenshot Failed", comment: "Screenshot error title")
         alert.alertStyle = .critical
         alert.layout()
+        // Above the frozen overlay (+1), region chrome (+2) and region
+        // toolbar (+3), so the modal can never sit hidden behind capture UI.
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5)
         alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         alert.window.hidesOnDeactivate = false
+        // `runModal` re-centers every alert on the main display. With several
+        // displays the user would hear only beeps from a modal on a display
+        // they are not looking at, so move it to the display under the
+        // pointer as soon as its modal session starts.
+        let pointer = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first { $0.frame.contains(pointer) }
+            ?? NSScreen.main
+        if let targetScreen {
+            let placement = CaptureAlertPlacement(
+                window: alert.window,
+                visibleFrame: targetScreen.visibleFrame
+            )
+            placement.apply()
+            perform(
+                #selector(applyCaptureAlertPlacement(_:)),
+                with: placement,
+                afterDelay: 0,
+                inModes: [.modalPanel]
+            )
+        }
         NSApplication.shared.activate(ignoringOtherApps: true)
         AppLog.capture.notice(
-            "Presenting capture failure above capture surfaces: level=\(alert.window.level.rawValue, privacy: .public), inputTransactionReleased=true"
+            "Presenting capture failure above capture surfaces: level=\(alert.window.level.rawValue, privacy: .public), regionDraftActive=\(self.pinnedShotManager?.hasRegionDraft ?? false, privacy: .public), existingModal=\(NSApplication.shared.modalWindow != nil, privacy: .public), targetScreen=\(targetScreen?.localizedName ?? "unknown", privacy: .private), screens=\(NSScreen.screens.count, privacy: .public)"
         )
         alert.runModal()
+    }
+
+    @objc private func applyCaptureAlertPlacement(_ placement: CaptureAlertPlacement) {
+        let movedAfterModalStart = placement.apply()
+        AppLog.capture.notice(
+            "Placed capture failure alert on the active display: visible=\(placement.window.isVisible, privacy: .public), movedAfterModalStart=\(movedAfterModalStart, privacy: .public)"
+        )
     }
 
     private func presentToolError(_ error: Error, title: String) {
@@ -1184,3 +1262,29 @@ private struct UITestAuthorizedCapturePermissionChecker: CapturePermissionChecki
     func requestAccess() async -> CapturePermissionStatus { .authorized }
 }
 #endif
+
+/// The display-local placement of one capture-failure alert.
+@MainActor
+private final class CaptureAlertPlacement: NSObject {
+    let window: NSWindow
+    private let visibleFrame: CGRect
+
+    init(window: NSWindow, visibleFrame: CGRect) {
+        self.window = window
+        self.visibleFrame = visibleFrame
+    }
+
+    /// Centers the alert horizontally, slightly above the vertical center of
+    /// the target display. Returns whether the alert had to move.
+    @discardableResult
+    func apply() -> Bool {
+        let frame = window.frame
+        let origin = CGPoint(
+            x: (visibleFrame.midX - frame.width / 2).rounded(),
+            y: (visibleFrame.minY + (visibleFrame.height - frame.height) * 0.6).rounded()
+        )
+        guard frame.origin != origin else { return false }
+        window.setFrameOrigin(origin)
+        return true
+    }
+}

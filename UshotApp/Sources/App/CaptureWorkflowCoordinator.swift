@@ -161,7 +161,7 @@ final class CaptureWorkflowCoordinator {
         case .captureCurrentDisplay: return .currentDisplay
         case .captureSelectedDisplay: return .selectedDisplay
         case .captureAllDisplays: return .allDisplays
-        case .colorPicker, .screenRuler: return nil
+        case .colorPicker, .screenRuler, .laserPointer: return nil
         }
     }
 }

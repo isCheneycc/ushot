@@ -1382,13 +1382,15 @@ final class RegionSelectionCoordinator {
                     change: change
                 )
                 _ = self.pinnedShotManager.setCurrentRegionDraftGeometryUpdating(false)
-                self.pinnedShotManager.reportRegionDraftUpdateFailure(error)
+                // Release this transaction before any error surface appears,
+                // so the confirmation can immediately accept another edit.
                 self.draftCropTask = nil
                 self.draftPresentationTask = nil
                 self.isPreparingDraft = false
                 AppLog.capture.error(
                     "Region confirmation geometry rolled back after recrop failure: change=\(change.rawValue, privacy: .public), error=\(error.localizedDescription, privacy: .public)"
                 )
+                self.pinnedShotManager.reportRegionDraftUpdateFailure(error)
             }
         }
     }

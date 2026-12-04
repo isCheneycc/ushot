@@ -158,15 +158,6 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         let originInView: CGPoint
     }
 
-    private struct InlineTextKitCapabilityLineSnapshot {
-        let utf16Range: NSRange
-        let consumedUTF16Range: NSRange
-        let usedRectMinX: CGFloat
-        let baselineY: CGFloat
-        let baselineOffsetInFragment: CGFloat
-        let isExtraLineFragment: Bool
-    }
-
     private struct InlineTextKitEditingCapabilityError: LocalizedError {
         let diagnostic: String
 
@@ -250,6 +241,10 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
     /// Region confirmation keeps newly committed annotations visually clean.
     /// Other editing surfaces retain their existing add-and-select workflow.
     private let selectsNewAnnotationsAfterCommit: Bool
+    /// Only a live region confirmation commits re-edited text without
+    /// selection. Pin reuses this canvas as a pinned surface, which must then
+    /// keep re-edited text selected so toolbar edits keep targeting it.
+    private var reeditedTextRemainsSelectedAfterCommit: Bool
     private let vectorRenderer = AnnotationVectorRenderer()
     /// Drawing is demand-driven and may repeat many times for one document
     /// generation. Keep deterministic vector failures visible without
@@ -370,6 +365,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         self.session = session
         self.drawsBaseImage = drawsBaseImage
         self.selectsNewAnnotationsAfterCommit = selectsNewAnnotationsAfterCommit
+        self.reeditedTextRemainsSelectedAfterCommit = selectsNewAnnotationsAfterCommit
         baseImage = NSImage(cgImage: session.baseImage.image, size: session.baseImage.logicalSize)
         previewImage = NSImage(cgImage: session.previewImage.image, size: session.previewImage.logicalSize)
         super.init(frame: .zero)
@@ -1179,6 +1175,17 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         )
         AppLog.capture.notice(
             "Region draft live viewport committed without annotation scaling: scaleX=\(self.lastRegionDraftPreviewScale.x, privacy: .public), scaleY=\(self.lastRegionDraftPreviewScale.y, privacy: .public), anchorError=\(self.lastRegionDraftPreviewAnchorError, privacy: .public), gridError=\(self.lastRegionDraftPreviewGridError, privacy: .public)"
+        )
+    }
+
+    /// Called once Pin has converted a region confirmation into a pinned
+    /// surface. New annotations keep the region's add-without-selection
+    /// policy; re-edited text adopts the pinned keep-selected policy.
+    func adoptPinnedTextReeditSelectionPolicy() {
+        guard !reeditedTextRemainsSelectedAfterCommit else { return }
+        reeditedTextRemainsSelectedAfterCommit = true
+        AppLog.capture.notice(
+            "Adopted pinned re-edited text selection policy after region Pin"
         )
     }
 
@@ -2140,8 +2147,20 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
                         "Preserved byte-equivalent legacy/current text item after no-op re-edit: id=\(editedItemID.uuidString, privacy: .public)"
                     )
                 }
-                session.controller.selectedItemIDs = [editedItemID]
-                committedStyleForSession = editingState.style
+                if reeditedTextRemainsSelectedAfterCommit {
+                    session.controller.selectedItemIDs = [editedItemID]
+                    committedStyleForSession = editingState.style
+                } else {
+                    // Region confirmation publishes committed text without
+                    // selection chrome, whether the text was new or re-edited.
+                    // Keeping it selected here would replace the removed
+                    // editor with an identical-looking frame that cannot take
+                    // input, and a second Return would then Pin the region.
+                    session.controller.selectedItemIDs.remove(editedItemID)
+                    if session.currentStyleOrigin != .toolDefault {
+                        session.restoreCurrentToolDefaultStyle()
+                    }
+                }
             } else {
                 let item = AnnotationItem(
                     kind: .text,
@@ -2171,7 +2190,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         window?.invalidateCursorRects(for: self)
         updateAccessibilitySummary(document: session.controller.document, captured: session.previewImage)
         AppLog.capture.notice(
-            "Ended inline text editing: mode=\(editedItemID == nil ? "new" : "existing", privacy: .public), id=\(editedItemID?.uuidString ?? "none", privacy: .public), reason=\(reason.rawValue, privacy: .public), outcome=\(outcome, privacy: .public), characters=\(text.count, privacy: .public)"
+            "Ended inline text editing: mode=\(editedItemID == nil ? "new" : "existing", privacy: .public), id=\(editedItemID?.uuidString ?? "none", privacy: .public), reason=\(reason.rawValue, privacy: .public), outcome=\(outcome, privacy: .public), characters=\(text.count, privacy: .public), selectedAfterCommit=\(self.session.controller.selectedItemIDs.count, privacy: .public)"
         )
         return true
     }
@@ -2248,7 +2267,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         if let existing = selectedTextFrameView {
             frameView = existing
         } else {
-            let created = InlineAnnotationTextEditorFrameView(frame: .zero)
+            let created = InlineAnnotationTextEditorFrameView(frame: .zero, interactionState: .selected)
             created.installChromeControls()
             created.setAccessibilityElement(true)
             created.setAccessibilityRole(.group)
@@ -2923,7 +2942,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
                 && textResizeInteraction == nil,
             "Only one inline text editor may be active."
         )
-        let frameView = InlineAnnotationTextEditorFrameView(frame: .zero)
+        let frameView = InlineAnnotationTextEditorFrameView(frame: .zero, interactionState: .editing)
         frameView.setAccessibilityElement(true)
         frameView.setAccessibilityRole(.group)
         frameView.setAccessibilityIdentifier("pinned.text.frame")
@@ -2962,7 +2981,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         documentView.autoresizesSubviews = false
 
         let textStorage = NSTextStorage()
-        let layoutManager = InlineAnnotationTextLayoutManager()
+        let layoutManager = AnnotationInlineTextLayoutManager()
         let textContainer = NSTextContainer(size: .zero)
         textStorage.addLayoutManager(layoutManager)
         layoutManager.addTextContainer(textContainer)
@@ -3693,7 +3712,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         }
 
         let textStorage = NSTextStorage()
-        let layoutManager = InlineAnnotationTextLayoutManager()
+        let layoutManager = AnnotationInlineTextLayoutManager()
         let textContainer = NSTextContainer(size: .zero)
         textStorage.addLayoutManager(layoutManager)
         layoutManager.addTextContainer(textContainer)
@@ -3764,122 +3783,15 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         layoutManager.setCanonicalBaselineOffset(canonicalBaselineOffset)
         layoutManager.ensureLayout(for: textContainer)
 
-        let actualLines = inlineTextKitCapabilityLineSnapshots(
-            editor: editor,
+        if let mismatch = AnnotationInlineTextKit.capabilityMismatch(
+            plan: plan,
+            text: text,
+            layoutManager: layoutManager,
+            textContainer: textContainer,
             canonicalBaselineOffset: canonicalBaselineOffset
-        )
-        guard actualLines.count == plan.lines.count else {
-            throw inlineTextKitEditingCapabilityError(
-                "line-count mismatch expected=\(plan.lines.count) actual=\(actualLines.count)"
-            )
+        ) {
+            throw inlineTextKitEditingCapabilityError(mismatch)
         }
-        guard let firstActualBaseline = actualLines.first?.baselineY else {
-            throw inlineTextKitEditingCapabilityError(
-                "live TextKit produced no inspectable visual line"
-            )
-        }
-        let expectsExtraLine = text.isEmpty || ((text as NSString).length > 0
-            && isInlineTextHardBreakUTF16Unit(
-                (text as NSString).character(at: (text as NSString).length - 1)
-            ))
-        let tolerance = AnnotationTextLayout.persistedGeometryTolerance
-        for (lineIndex, pair) in zip(plan.lines, actualLines).enumerated() {
-            let (expected, actual) = pair
-            guard NSEqualRanges(expected.utf16Range, actual.utf16Range),
-                  NSEqualRanges(
-                    expected.consumedUTF16Range,
-                    actual.consumedUTF16Range
-                  )
-            else {
-                throw inlineTextKitEditingCapabilityError(
-                    "line \(lineIndex) UTF-16 ownership mismatch expected=\(expected.utf16Range)/\(expected.consumedUTF16Range) actual=\(actual.utf16Range)/\(actual.consumedUTF16Range)"
-                )
-            }
-            guard abs(expected.originX - actual.usedRectMinX) < tolerance else {
-                throw inlineTextKitEditingCapabilityError(
-                    "line \(lineIndex) used-origin mismatch expected=\(expected.originX) actual=\(actual.usedRectMinX)"
-                )
-            }
-            let actualBaselineOffset = firstActualBaseline - actual.baselineY
-            guard abs(expected.baselineOffset - actualBaselineOffset) < tolerance else {
-                throw inlineTextKitEditingCapabilityError(
-                    "line \(lineIndex) baseline mismatch expected=\(expected.baselineOffset) actual=\(actualBaselineOffset)"
-                )
-            }
-            guard abs(
-                actual.baselineOffsetInFragment - canonicalBaselineOffset
-            ) < tolerance else {
-                throw inlineTextKitEditingCapabilityError(
-                    "line \(lineIndex) fragment baseline was not canonical"
-                )
-            }
-            let shouldBeExtraLine = expectsExtraLine
-                && lineIndex == plan.lines.count - 1
-            guard actual.isExtraLineFragment == shouldBeExtraLine else {
-                throw inlineTextKitEditingCapabilityError(
-                    "line \(lineIndex) extra-line ownership mismatch expected=\(shouldBeExtraLine) actual=\(actual.isExtraLineFragment)"
-                )
-            }
-        }
-    }
-
-    private func inlineTextKitCapabilityLineSnapshots(
-        editor: NSTextView,
-        canonicalBaselineOffset: CGFloat
-    ) -> [InlineTextKitCapabilityLineSnapshot] {
-        guard let textContainer = editor.textContainer,
-              let layoutManager = editor.layoutManager
-        else { return [] }
-        layoutManager.ensureLayout(for: textContainer)
-        let nsText = editor.string as NSString
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
-        var snapshots: [InlineTextKitCapabilityLineSnapshot] = []
-        layoutManager.enumerateLineFragments(
-            forGlyphRange: glyphRange
-        ) { lineFragmentRect, usedRect, _, lineGlyphRange, _ in
-            let consumedRange = layoutManager.characterRange(
-                forGlyphRange: lineGlyphRange,
-                actualGlyphRange: nil
-            )
-            var drawableRange = consumedRange
-            while drawableRange.length > 0 {
-                let finalUTF16Unit = nsText.character(
-                    at: NSMaxRange(drawableRange) - 1
-                )
-                guard self.isInlineTextHardBreakUTF16Unit(finalUTF16Unit) else {
-                    break
-                }
-                drawableRange.length -= 1
-            }
-            let baselineLocation = lineGlyphRange.length > 0
-                ? layoutManager.location(forGlyphAt: lineGlyphRange.location)
-                : usedRect.origin
-            snapshots.append(InlineTextKitCapabilityLineSnapshot(
-                utf16Range: drawableRange,
-                consumedUTF16Range: consumedRange,
-                usedRectMinX: usedRect.minX,
-                baselineY: lineFragmentRect.minY + baselineLocation.y,
-                baselineOffsetInFragment: baselineLocation.y,
-                isExtraLineFragment: false
-            ))
-        }
-        let terminatesWithHardBreak = nsText.length > 0
-            && isInlineTextHardBreakUTF16Unit(
-                nsText.character(at: nsText.length - 1)
-            )
-        if editor.string.isEmpty || terminatesWithHardBreak {
-            let emptyRange = NSRange(location: nsText.length, length: 0)
-            snapshots.append(InlineTextKitCapabilityLineSnapshot(
-                utf16Range: emptyRange,
-                consumedUTF16Range: emptyRange,
-                usedRectMinX: layoutManager.extraLineFragmentUsedRect.minX,
-                baselineY: layoutManager.extraLineFragmentRect.minY
-                    + canonicalBaselineOffset,
-                baselineOffsetInFragment: canonicalBaselineOffset,
-                isExtraLineFragment: true
-            ))
-        }
-        return snapshots
     }
 
     private func inlineTextKitEditingCapabilityError(
@@ -3895,12 +3807,10 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         style: AnnotationStyle,
         lineAdvance: CGFloat
     ) -> NSMutableParagraphStyle {
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.minimumLineHeight = lineAdvance
-        paragraphStyle.maximumLineHeight = lineAdvance
-        paragraphStyle.lineBreakMode = .byWordWrapping
-        paragraphStyle.alignment = nsTextAlignment(style.textAlignment)
-        return paragraphStyle
+        AnnotationInlineTextKit.paragraphStyle(
+            alignment: style.textAlignment,
+            lineAdvance: lineAdvance
+        )
     }
 
     private func canonicalTextLayoutPlan(
@@ -4370,7 +4280,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         editor.alignment = alignment
         editor.defaultParagraphStyle = paragraphStyle
         guard let layoutManager = editor.layoutManager
-                as? InlineAnnotationTextLayoutManager
+                as? AnnotationInlineTextLayoutManager
         else {
             preconditionFailure(
                 "Inline text requires its canonical TextKit layout manager."
@@ -5213,12 +5123,7 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func isInlineTextHardBreakUTF16Unit(_ unit: unichar) -> Bool {
-        switch unit {
-        case 0x000A, 0x000B, 0x000C, 0x000D, 0x0085, 0x2028, 0x2029:
-            return true
-        default:
-            return false
-        }
+        AnnotationInlineTextKit.isHardBreakUTF16Unit(unit)
     }
 
     private func textEditorInsertionX(_ editor: NSTextView) -> CGFloat? {
@@ -5730,29 +5635,11 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
         paragraphStyle: NSParagraphStyle,
         lineHeight: CGFloat
     ) -> CGFloat? {
-        let storage = NSTextStorage(
-            string: "M",
-            attributes: [
-                .font: font,
-                .paragraphStyle: paragraphStyle
-            ]
+        AnnotationInlineTextKit.referenceBaselineOffset(
+            font: font,
+            paragraphStyle: paragraphStyle,
+            lineHeight: lineHeight
         )
-        let layoutManager = NSLayoutManager()
-        let textContainer = NSTextContainer(size: CGSize(width: 100, height: lineHeight))
-        textContainer.lineFragmentPadding = 0
-        textContainer.maximumNumberOfLines = 1
-        textContainer.lineBreakMode = .byClipping
-        storage.addLayoutManager(layoutManager)
-        layoutManager.addTextContainer(textContainer)
-        layoutManager.ensureLayout(for: textContainer)
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
-        guard glyphRange.length == 1 else { return nil }
-        let baselineOffset = layoutManager.location(
-            forGlyphAt: glyphRange.location
-        ).y
-        return baselineOffset.isFinite && baselineOffset >= 0
-            ? baselineOffset
-            : nil
     }
 
     private func annotationColor(_ color: RGBAColor) -> NSColor {
@@ -6670,77 +6557,6 @@ final class QuickAnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 }
 
-private final class InlineAnnotationTextLayoutManager: NSLayoutManager,
-    NSLayoutManagerDelegate
-{
-    private var canonicalBaselineOffset: CGFloat?
-
-    override init() {
-        super.init()
-        delegate = self
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    func setCanonicalBaselineOffset(_ baselineOffset: CGFloat) {
-        precondition(
-            baselineOffset.isFinite && baselineOffset >= 0,
-            "Inline text requires a finite canonical baseline offset."
-        )
-        guard canonicalBaselineOffset.map({
-            abs($0 - baselineOffset) >= 0.001
-        }) ?? true else { return }
-        canonicalBaselineOffset = baselineOffset
-        if let textStorage {
-            invalidateLayout(
-                forCharacterRange: NSRange(
-                    location: 0,
-                    length: textStorage.length
-                ),
-                actualCharacterRange: nil
-            )
-        }
-    }
-
-    override func defaultBaselineOffset(for font: NSFont) -> CGFloat {
-        canonicalBaselineOffset ?? super.defaultBaselineOffset(for: font)
-    }
-
-    func layoutManager(
-        _ layoutManager: NSLayoutManager,
-        shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
-        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
-        baselineOffset: UnsafeMutablePointer<CGFloat>,
-        in textContainer: NSTextContainer,
-        forGlyphRange glyphRange: NSRange
-    ) -> Bool {
-        guard let canonicalBaselineOffset else { return false }
-        baselineOffset.pointee = canonicalBaselineOffset
-        return true
-    }
-
-    func layoutManager(
-        _ layoutManager: NSLayoutManager,
-        shouldUse action: NSLayoutManager.ControlCharacterAction,
-        forControlCharacterAt charIndex: Int
-    ) -> NSLayoutManager.ControlCharacterAction {
-        guard let textStorage, charIndex < textStorage.length else {
-            return action
-        }
-        switch (textStorage.string as NSString).character(at: charIndex) {
-        case 0x000B, 0x000C:
-            // Core's canonical planner treats these raw hard breaks like LF
-            // while preserving their original UTF-16 unit in the document.
-            return [.lineBreak, .paragraphBreak]
-        default:
-            return action
-        }
-    }
-}
-
 private final class InlineAnnotationTextDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -6759,6 +6575,14 @@ private final class InlineAnnotationTextViewportView: NSView {
 }
 
 private final class InlineAnnotationTextEditorFrameView: NSView {
+    /// The editing and selected-only states share one geometry, hit-target
+    /// and control contract; only the outline stroke tells them apart so an
+    /// accepted text box cannot be mistaken for a field that still takes input.
+    enum InteractionState {
+        case editing
+        case selected
+    }
+
     static let cornerRadius: CGFloat = 4
     static let chromeOutset: CGFloat = 10
     static let minimumInteractiveFieldWidth: CGFloat = 48
@@ -6773,6 +6597,7 @@ private final class InlineAnnotationTextEditorFrameView: NSView {
     var onResizeEnded: ((InlineAnnotationTextResizeHandle, NSEvent) -> Void)?
     var onDelete: (() -> Void)?
 
+    let interactionState: InteractionState
     private var textFieldFrame: CGRect = .zero
     private let northWestResize = InlineAnnotationTextChromeControl(
         kind: .resize(.northWest),
@@ -6825,7 +6650,8 @@ private final class InlineAnnotationTextEditorFrameView: NSView {
 
     override var isOpaque: Bool { false }
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect, interactionState: InteractionState) {
+        self.interactionState = interactionState
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -6981,13 +6807,20 @@ private final class InlineAnnotationTextEditorFrameView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard textFieldFrame.width > 0, textFieldFrame.height > 0 else { return }
-        NSColor.controlAccentColor.withAlphaComponent(0.95).setStroke()
         let path = NSBezierPath(
             roundedRect: textFieldFrame.insetBy(dx: 0.5, dy: 0.5),
             xRadius: Self.cornerRadius,
             yRadius: Self.cornerRadius
         )
         path.lineWidth = 1
+        switch interactionState {
+        case .editing:
+            NSColor.controlAccentColor.withAlphaComponent(0.95).setStroke()
+        case .selected:
+            NSColor.controlAccentColor.withAlphaComponent(0.78).setStroke()
+            let dashPattern: [CGFloat] = [4, 3]
+            path.setLineDash(dashPattern, count: dashPattern.count, phase: 0)
+        }
         path.stroke()
     }
 

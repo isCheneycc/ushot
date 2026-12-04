@@ -7,6 +7,9 @@ final class StatusBarController: NSObject, NSMenuItemValidation {
     var onOpenSettings: (() -> Void)?
     var onOpenHistory: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    /// Reports whether a toggle-style tool session is live, so its menu item
+    /// shows a checkmark while it runs.
+    var isActionActive: ((HotKeyAction) -> Bool)?
 
     var isVisible: Bool {
         get { statusItem.isVisible }
@@ -48,6 +51,7 @@ final class StatusBarController: NSObject, NSMenuItemValidation {
         menu.addItem(.separator())
         addAction(.colorPicker, to: menu)
         addAction(.screenRuler, to: menu)
+        addAction(.laserPointer, to: menu)
 
         menu.addItem(.separator())
         let historyTitle = NSLocalizedString(
@@ -93,6 +97,14 @@ final class StatusBarController: NSObject, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(performAction(_:)) {
+            // The laser pointer draws nothing until the button is pressed, so
+            // the checkmark is the visible proof that its session is live.
+            if action(for: menuItem) == .laserPointer {
+                menuItem.state = isActionActive?(.laserPointer) == true ? .on : .off
+            }
+            return true
+        }
         guard menuItem.action == #selector(checkForUpdates) else { return true }
         if updateChecker.availability.unavailableReason != nil {
             // Keep the explicit unavailable item actionable so the user can
@@ -116,11 +128,13 @@ final class StatusBarController: NSObject, NSMenuItemValidation {
         menu.addItem(item)
     }
 
+    private func action(for item: NSMenuItem) -> HotKeyAction? {
+        guard let rawValue = (item.representedObject as? NSNumber)?.uint32Value else { return nil }
+        return HotKeyAction(rawValue: rawValue)
+    }
+
     @objc private func performAction(_ sender: NSMenuItem) {
-        guard
-            let rawValue = (sender.representedObject as? NSNumber)?.uint32Value,
-            let action = HotKeyAction(rawValue: rawValue)
-        else { return }
+        guard let action = action(for: sender) else { return }
         onAction?(action)
     }
 

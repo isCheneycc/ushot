@@ -786,6 +786,8 @@ final class ColorPickerCoordinator {
     }
 
     private func ownsKeyboardEvent(_ event: NSEvent) -> Bool {
+        // An application-modal dialog owns the keyboard while it is open.
+        guard NSApplication.shared.modalWindow == nil else { return false }
         guard let window = event.window ?? NSApplication.shared.keyWindow else { return false }
         return panels.contains { $0 === window }
     }
